@@ -1,0 +1,96 @@
+{
+  "entities": {
+    "Product": {
+      "title": "Product",
+      "description": "A retail inventory product tracked by a small business owner.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "name": { "type": "string", "description": "Display name of the product (1-80 chars)." },
+        "sku": { "type": "string", "description": "Optional SKU or shelf code (0-32 chars)." },
+        "category": { "type": "string", "description": "Product category label (1-40 chars)." },
+        "unitPrice": { "type": "number", "description": "Selling price per unit." },
+        "costPrice": { "type": "number", "description": "Purchase/restock cost per unit." },
+        "quantity": { "type": "integer", "description": "Current stock count on hand." },
+        "reorderLevel": { "type": "integer", "description": "Threshold at or below which low-stock alert triggers." },
+        "unit": { "type": "string", "description": "Unit of measure (e.g. pcs, box, kg, bottle)." },
+        "supplier": { "type": "string", "description": "Optional supplier name (0-80 chars)." },
+        "totalSold": { "type": "integer", "description": "Lifetime units sold counter." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server creation timestamp via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server last-updated timestamp via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "name", "category", "unitPrice", "costPrice", "quantity", "reorderLevel", "unit", "totalSold", "createdAt", "updatedAt"]
+    },
+    "Sale": {
+      "title": "Sale",
+      "description": "A recorded daily retail sale transaction linked to a product.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "productId": { "type": "string", "description": "ID of the sold product document." },
+        "productName": { "type": "string", "description": "Denormalized product name snapshot." },
+        "category": { "type": "string", "description": "Denormalized product category snapshot." },
+        "quantity": { "type": "integer", "description": "Units sold in this transaction." },
+        "unitPrice": { "type": "number", "description": "Selling price per unit at time of sale." },
+        "costPrice": { "type": "number", "description": "Cost price per unit at time of sale." },
+        "totalAmount": { "type": "number", "description": "Total revenue from the sale." },
+        "profitAmount": { "type": "number", "description": "Estimated profit from the sale." },
+        "paymentMethod": { "type": "string", "enum": ["CASH", "CARD", "UPI", "OTHER"], "description": "Payment method used." },
+        "note": { "type": "string", "description": "Optional sale note (0-200 chars)." },
+        "saleDate": { "type": "string", "description": "Local YYYY-MM-DD date string for daily aggregation." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server creation timestamp via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "productId", "productName", "category", "quantity", "unitPrice", "costPrice", "totalAmount", "profitAmount", "paymentMethod", "saleDate", "createdAt"]
+    },
+    "RestockLog": {
+      "title": "RestockLog",
+      "description": "An inventory movement or restock audit entry for a product.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "productId": { "type": "string", "description": "ID of the product adjusted." },
+        "productName": { "type": "string", "description": "Denormalized product name snapshot." },
+        "delta": { "type": "integer", "description": "Change in quantity (positive for restock, negative for adjustment)." },
+        "previousQty": { "type": "integer", "description": "Stock count before change." },
+        "newQty": { "type": "integer", "description": "Stock count after change." },
+        "reason": { "type": "string", "enum": ["RESTOCK", "ADJUSTMENT", "INITIAL", "RETURN"], "description": "Reason for inventory movement." },
+        "note": { "type": "string", "description": "Optional movement note (0-200 chars)." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server creation timestamp via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "productId", "productName", "delta", "previousQty", "newQty", "reason", "createdAt"]
+    },
+    "ShopProfile": {
+      "title": "ShopProfile",
+      "description": "Per-user shop configuration and display preferences.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "shopName": { "type": "string", "description": "Display name of the shop (1-60 chars)." },
+        "currencySymbol": { "type": "string", "description": "Currency symbol (1-4 chars, e.g. $, ₹, €, £)." },
+        "ownerName": { "type": "string", "description": "Optional owner display name (0-60 chars)." },
+        "lowStockAlertEnabled": { "type": "boolean", "description": "Whether low-stock warning banner is emphasized." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server creation timestamp via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server last-updated timestamp via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "shopName", "currencySymbol", "lowStockAlertEnabled", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "User-owned inventory products."
+    },
+    "/users/{userId}/sales/{saleId}": {
+      "schema": { "$ref": "#/entities/Sale" },
+      "description": "User-owned daily sales records."
+    },
+    "/users/{userId}/restockLogs/{logId}": {
+      "schema": { "$ref": "#/entities/RestockLog" },
+      "description": "User-owned stock restock and adjustment history."
+    },
+    "/users/{userId}/profile/{profileId}": {
+      "schema": { "$ref": "#/entities/ShopProfile" },
+      "description": "User-owned shop settings profile document."
+    }
+  }
+}

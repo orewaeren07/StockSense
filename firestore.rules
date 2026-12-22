@@ -1,0 +1,173 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Global Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // --- Entity Validation Helpers ---
+    function isValidProduct(data, userId) {
+      return data.userId is string &&
+             data.userId == userId &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+             (!('sku' in data) || (data.sku is string && data.sku.size() <= 32)) &&
+             data.category is string && data.category.size() >= 1 && data.category.size() <= 40 &&
+             data.unitPrice is number && data.unitPrice >= 0 && data.unitPrice <= 1000000 &&
+             data.costPrice is number && data.costPrice >= 0 && data.costPrice <= 1000000 &&
+             data.quantity is int && data.quantity >= 0 && data.quantity <= 1000000 &&
+             data.reorderLevel is int && data.reorderLevel >= 0 && data.reorderLevel <= 100000 &&
+             data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 20 &&
+             (!('supplier' in data) || (data.supplier is string && data.supplier.size() <= 80)) &&
+             data.totalSold is int && data.totalSold >= 0 && data.totalSold <= 10000000 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidSale(data, userId) {
+      return data.userId is string &&
+             data.userId == userId &&
+             data.productId is string && isValidId(data.productId) &&
+             data.productName is string && data.productName.size() >= 1 && data.productName.size() <= 80 &&
+             data.category is string && data.category.size() >= 1 && data.category.size() <= 40 &&
+             data.quantity is int && data.quantity >= 1 && data.quantity <= 100000 &&
+             data.unitPrice is number && data.unitPrice >= 0 && data.unitPrice <= 1000000 &&
+             data.costPrice is number && data.costPrice >= 0 && data.costPrice <= 1000000 &&
+             data.totalAmount is number && data.totalAmount >= 0 && data.totalAmount <= 100000000 &&
+             data.profitAmount is number && data.profitAmount >= -100000000 && data.profitAmount <= 100000000 &&
+             data.paymentMethod in ['CASH', 'CARD', 'UPI', 'OTHER'] &&
+             (!('note' in data) || (data.note is string && data.note.size() <= 200)) &&
+             data.saleDate is string && data.saleDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidRestockLog(data, userId) {
+      return data.userId is string &&
+             data.userId == userId &&
+             data.productId is string && isValidId(data.productId) &&
+             data.productName is string && data.productName.size() >= 1 && data.productName.size() <= 80 &&
+             data.delta is int && data.delta >= -1000000 && data.delta <= 1000000 &&
+             data.previousQty is int && data.previousQty >= 0 && data.previousQty <= 1000000 &&
+             data.newQty is int && data.newQty >= 0 && data.newQty <= 1000000 &&
+             data.reason in ['RESTOCK', 'ADJUSTMENT', 'INITIAL', 'RETURN'] &&
+             (!('note' in data) || (data.note is string && data.note.size() <= 200)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidShopProfile(data, userId) {
+      return data.userId is string &&
+             data.userId == userId &&
+             data.shopName is string && data.shopName.size() >= 1 && data.shopName.size() <= 60 &&
+             data.currencySymbol is string && data.currencySymbol.size() >= 1 && data.currencySymbol.size() <= 4 &&
+             (!('ownerName' in data) || (data.ownerName is string && data.ownerName.size() <= 60)) &&
+             data.lowStockAlertEnabled is bool &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    // --- User-Scoped Subcollections ---
+    match /users/{userId} {
+      allow get, create, update, delete: if false;
+
+      match /products/{productId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(productId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(productId) &&
+                         incoming().keys().hasAll(['userId', 'name', 'category', 'unitPrice', 'costPrice', 'quantity', 'reorderLevel', 'unit', 'totalSold', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'name', 'sku', 'category', 'unitPrice', 'costPrice', 'quantity', 'reorderLevel', 'unit', 'supplier', 'totalSold', 'createdAt', 'updatedAt']) &&
+                         isValidProduct(incoming(), userId);
+
+        allow update: if isValidProduct(incoming(), userId) &&
+                         isOwner(userId) &&
+                         isValidId(productId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         (
+                           // Action: Edit product metadata / pricing / stock threshold
+                           incoming().diff(existing()).affectedKeys().hasOnly(['name', 'sku', 'category', 'unitPrice', 'costPrice', 'quantity', 'reorderLevel', 'unit', 'supplier', 'updatedAt']) ||
+                           // Action: Sale / void stock update
+                           incoming().diff(existing()).affectedKeys().hasOnly(['quantity', 'totalSold', 'updatedAt']) ||
+                           // Action: Restock / manual adjustment
+                           incoming().diff(existing()).affectedKeys().hasOnly(['quantity', 'updatedAt'])
+                         );
+
+        allow delete: if isOwner(userId) && isValidId(productId);
+      }
+
+      match /sales/{saleId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(saleId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(saleId) &&
+                         incoming().keys().hasAll(['userId', 'productId', 'productName', 'category', 'quantity', 'unitPrice', 'costPrice', 'totalAmount', 'profitAmount', 'paymentMethod', 'saleDate', 'createdAt']) &&
+                         incoming().keys().hasOnly(['userId', 'productId', 'productName', 'category', 'quantity', 'unitPrice', 'costPrice', 'totalAmount', 'profitAmount', 'paymentMethod', 'note', 'saleDate', 'createdAt']) &&
+                         isValidSale(incoming(), userId);
+
+        // Sales are immutable ledger entries; void by deleting inside a transaction
+        allow update: if false;
+
+        allow delete: if isOwner(userId) && isValidId(saleId);
+      }
+
+      match /restockLogs/{logId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(logId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(logId) &&
+                         incoming().keys().hasAll(['userId', 'productId', 'productName', 'delta', 'previousQty', 'newQty', 'reason', 'createdAt']) &&
+                         incoming().keys().hasOnly(['userId', 'productId', 'productName', 'delta', 'previousQty', 'newQty', 'reason', 'note', 'createdAt']) &&
+                         isValidRestockLog(incoming(), userId);
+
+        allow update: if false;
+
+        allow delete: if isOwner(userId) && isValidId(logId);
+      }
+
+      match /profile/{profileId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(profileId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(profileId) &&
+                         incoming().keys().hasAll(['userId', 'shopName', 'currencySymbol', 'lowStockAlertEnabled', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'shopName', 'currencySymbol', 'ownerName', 'lowStockAlertEnabled', 'createdAt', 'updatedAt']) &&
+                         isValidShopProfile(incoming(), userId);
+
+        allow update: if isValidShopProfile(incoming(), userId) &&
+                         isOwner(userId) &&
+                         isValidId(profileId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['shopName', 'currencySymbol', 'ownerName', 'lowStockAlertEnabled', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(profileId);
+      }
+    }
+  }
+}
